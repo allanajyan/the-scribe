@@ -17,3 +17,9 @@ __pycache__/
 *.pem
 *.key
 .DS_Store
+
+# Legacy patches and local backups
+patch_*.py
+bot.py.before-*
+gateway-backup-*.json
+native-onboarding-backup-*.json
