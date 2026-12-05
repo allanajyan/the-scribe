@@ -727,7 +727,21 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
     async with lock:
         stage='preflight'
         try:
-            g=i.guild; channels=await g.fetch_channels(); roles=await g.fetch_roles(); me=await g.fetch_member(client.user.id)
+            g=i.guild
+            # Inspect fresh channel data without failing on unrelated unsupported channel types.
+            raw_channels=await client.http.get_all_guild_channels(g.id)
+            from discord.channel import _guild_channel_factory
+            channels=[]
+            raw_by_id={str(c['id']):c for c in raw_channels}
+            for raw in raw_channels:
+                factory,_ = _guild_channel_factory(raw['type'])
+                if factory is None:
+                    parent=raw_by_id.get(str(raw.get('parent_id')), {})
+                    if raw.get('name') in ('must-read','rules','beta-access','staff-chat','development-chat','qa-testing','internal-notes','scribe-office','scribe-audit-log') or parent.get('name') in ('THE INNER CIRCLE','THE SCRIBE’S STUDY',"THE SCRIBE'S STUDY"):
+                        raise RuntimeError('Unsupported channel type in protected channel: '+str(raw['id']))
+                    continue
+                channels.append(factory(guild=g,state=g._state,data=raw))
+            roles=await g.fetch_roles(); me=await g.fetch_member(client.user.id)
             def unique(name):
                 matches=[c for c in channels if c.name==name and isinstance(c,discord.TextChannel)]
                 if len(matches)!=1: raise RuntimeError('Expected exactly one #'+name)
@@ -771,7 +785,7 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
             if not current.get('enabled'): raise RuntimeError('Enable native Discord onboarding first using Server Settings or the existing Gateway setup')
             # SCRIBE_NATIVE_FOUR_V2
             ai_old='AI assistance is optional and can be disabled. Would you use it?'
-            ai_title='AI helped build Weaverium, but humans guide it. Optional AI tools can be turned off. Your preference?'
+            ai_title='AI helped build Weaverium, but humans guide it. Optional AI can be turned off. Your preference?'
             code_title="Will you honour the Weaver's Code?"
             specs=[
                 ('How did you discover Weaverium?',True,[(x,'',False) for x in ['Threads','Facebook','Instagram','LinkedIn','Reddit','Discord','Google / Search Engine','Friend or referral','Somewhere else']]),
