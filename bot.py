@@ -1010,6 +1010,31 @@ async def trial_grade(i,view):
 
 class WeaverTrialPanel(discord.ui.View):
     def __init__(self): super().__init__(timeout=None)
+    @discord.ui.select(placeholder='Choose your creative path',custom_id='scribe:creative_path:v1',row=1,options=[
+        discord.SelectOption(label='Worldbuilder',value='Worldbuilder',emoji='🌍'),
+        discord.SelectOption(label='Storyteller',value='Storyteller',emoji='🪶'),
+        discord.SelectOption(label='Realmkeeper',value='Realmkeeper',emoji='🏰'),
+        discord.SelectOption(label='Combination',value='all',emoji='✨')])
+    async def creative_path(self,i,select):
+        await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            g=i.guild
+            if not g or g.id!=GUILD.id: return await reply(i,'Use this in Weaverium.')
+            async with lock:
+                m=await g.fetch_member(i.user.id)
+                reject=role(g,'AI Opt-out')
+                if not reject or reject in m.roles or m.pending or not beta(g,m):
+                    return await reply(i,'Complete the Weaver Trial before choosing a creative path.')
+                paths=creative_path_roles(g)
+                desired=set(paths) if select.values[0]=='all' else {select.values[0]}
+                add=[r for n,r in paths.items() if n in desired and r not in m.roles]
+                remove=[r for n,r in paths.items() if n not in desired and r in m.roles]
+                if add: await m.add_roles(*add,reason='Member selected creative path')
+                if remove: await m.remove_roles(*remove,reason='Member changed creative path')
+                links=[channel(g,CREATIVE_CHANNELS[n][0]) for n in paths if n in desired]
+                await reply(i,'Your creative path has been chosen! Welcome to '+', '.join(n for n in paths if n in desired)+'. Your First Weaver access is unchanged. '+ ' '.join(c.mention for c in links if c))
+        except Exception as e: await reply(i,'Creative path update failed: '+str(e)[:500])
+
     @discord.ui.button(label="Begin the Weaver's Trial",style=discord.ButtonStyle.primary,custom_id='scribe:weaver_trial:v1')
     async def begin(self,i,button):
         if not i.guild or i.guild.id!=GUILD.id: return await reply(i,'Use this in Weaverium.')
@@ -1035,7 +1060,7 @@ async def publish_trial(g,rules):
         "- **Worldbuilder** — Craft worlds, cultures, histories, kingdoms and lore.\n"
         "- **Storyteller** — Bring characters, stories and novels to life.\n"
         "- **Realmkeeper** — Manage fictional realms, roleplaying adventures and campaigns.\n"
-        "You may also embrace all three creative paths through Channels & Roles.\n\n"
+        "Already a First Weaver? Choose your path using the menu below. Select Combination to embrace all three.\n\n"
         "### 🤝 The Weaver's Code\n"
         "Treat fellow members with kindness, courtesy and respect. AI assistance is entirely optional. Respect the creative choices of others, whether they use AI or not.\n\n"
         "At the end of the trial, confirm that you have read, understood and agreed to our community rules and policies.\n\n"
@@ -1198,5 +1223,89 @@ async def _sweep_hook():
     await _sweep_previous_hook()
     if not daily_sweep.is_running(): daily_sweep.start()
 client.setup_hook=_sweep_hook
+
+
+# SCRIBE_CREATIVE_PATHS_V1
+CREATIVE_CHANNELS={
+    'Worldbuilder':('worldbuilders','Discuss fictional worlds, cultures, maps, kingdoms, histories and lore.'),
+    'Storyteller':('storytellers','Discuss writing, characters, plots, novels and storytelling.'),
+    'Realmkeeper':('realmkeepers','Discuss fictional realms, roleplay, tabletop campaigns and settings.')
+}
+def creative_path_roles(g):
+    result={}
+    for name in CREATIVE_CHANNELS:
+        r=role(g,name)
+        if not r or r.managed or r>=g.me.top_role or r.permissions.value:
+            raise RuntimeError('Expected manageable zero-permission role: '+name)
+        result[name]=r
+    return result
+
+@tree.command(name='creative_paths',description='Preview or create creative discussion channels',guild=GUILD)
+async def creative_paths(i:discord.Interaction,apply:bool=False):
+    if not owner(i.guild,i.user): return await reply(i,'Loreweaver only.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        async with lock:
+            g=i.guild
+            paths=creative_path_roles(g)
+            first=role(g,'First Weaver')
+            reject=role(g,'AI Opt-out')
+            if not first or not reject: raise RuntimeError('Apply native onboarding first.')
+            categories=[c for c in g.categories if c.name=="THE WEAVERS' HALL"]
+            if len(categories)!=1: raise RuntimeError("Expected exactly one THE WEAVERS' HALL category.")
+            cat=categories[0]
+            planned=[]
+            for name,(slug,topic) in CREATIVE_CHANNELS.items():
+                matches=[c for c in g.channels if c.name==slug]
+                if len(matches)>1 or (matches and (not isinstance(matches[0],discord.TextChannel) or matches[0].category_id!=cat.id)):
+                    raise RuntimeError('Review existing channel manually: '+slug)
+                planned.append((name,slug,topic,matches[0] if matches else None))
+            if not apply:
+                return await reply(i,'Preview: '+', '.join(('#'+slug+(' already exists' if c else ' will be created')) for name,slug,topic,c in planned)+'. New channels will be available to First Weavers and staff. Existing channels will not be changed.')
+            if not g.me.guild_permissions.manage_channels or not g.me.guild_permissions.manage_roles:
+                raise RuntimeError('The Scribe requires Manage Channels and Manage Roles.')
+            for name,slug,topic,c in planned:
+                if not c:
+                    perms=overwrites(g,'beta')
+                    for staff_name in ('Sentinel','Loreweaver'):
+                        sr=role(g,staff_name)
+                        if sr: perms[sr]=discord.PermissionOverwrite(view_channel=True,send_messages=True,read_message_history=True)
+                    await g.create_text_channel(slug,category=cat,topic=topic,overwrites=perms,reason='Owner approved creative discussion channels')
+            rules=channel(g,'rules')
+            if not rules: raise RuntimeError('Expected exactly one #rules channel.')
+            await publish_trial(g,rules)
+            await reply(i,'Creative channels ready and Weaver Trial selector refreshed. Existing channels were left unchanged.')
+    except Exception as e: await reply(i,'Creative paths failed: '+str(e)[:700])
+
+@tree.command(name='announce_paths',description='Preview or send the one-time First Weaver role announcement',guild=GUILD)
+async def announce_paths(i:discord.Interaction,apply:bool=False):
+    if not owner(i.guild,i.user): return await reply(i,'Loreweaver only.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        async with lock:
+            g=i.guild
+            first=role(g,'First Weaver')
+            dest=channel(g,'announcements')
+            rules=channel(g,'rules')
+            if not first or not dest or not rules: raise RuntimeError('Expected First Weaver, #announcements and #rules.')
+            creative_path_roles(g)
+            links=[channel(g,x[0]) for x in CREATIVE_CHANNELS.values()]
+            if not all(links): raise RuntimeError('Create the three creative channels first.')
+            marker='### 🪶 Choose Your Creative Path'
+            body=(first.mention+'\n\n'+marker+'\n\nFirst Weavers, your creative paths await! Visit '+rules.mention+
+                ' and use the menu on **The Weaver\'s Trial** to choose Worldbuilder, Storyteller, Realmkeeper or Combination. Existing First Weavers do not need to retake the trial.\n\nExplore our new discussion channels: '+', '.join(c.mention for c in links)+'.\n\nHappy weaving!')
+            key='creative_paths_announcement_v1'
+            if setting(key,''): return await reply(i,'The one-time announcement was already sent.')
+            if not apply: return await reply(i,'Preview only: will notify First Weaver in #announcements. Run /announce_paths apply:True to send.')
+            if not first.mentionable and not dest.permissions_for(g.me).mention_everyone:
+                raise RuntimeError('The Scribe cannot notify First Weaver in #announcements. Enable the role mention permission temporarily.')
+            async for msg in dest.history(limit=None):
+                if msg.author.id==client.user.id and marker in msg.content and first.mention in msg.content:
+                    save_setting(key,str(msg.id))
+                    return await reply(i,'Existing announcement found; no duplicate notification sent.')
+            msg=await dest.send(body,allowed_mentions=discord.AllowedMentions(everyone=False,users=False,roles=[first],replied_user=False))
+            save_setting(key,str(msg.id))
+            await reply(i,'First Weaver announcement sent: '+msg.jump_url)
+    except Exception as e: await reply(i,'Announcement failed: '+str(e)[:700])
 
 client.run(TOKEN)
