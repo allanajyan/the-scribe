@@ -943,19 +943,53 @@ class WeaverTrialSelect(discord.ui.Select):
         super().__init__(placeholder=question, options=[discord.SelectOption(label=x,value=str(j)) for j,x in enumerate(choices)],row=index)
         self.index=index
     async def callback(self,i):
-        self.view.answers[self.index]=int(self.values[0])
-        await i.response.defer()
+        await i.response.defer(ephemeral=True)
+        view=self.view
+        if view.finished: return await reply(i,'This trial has already been submitted.')
+        view.answers[self.index]=int(self.values[0])
+        if len(view.answers)==len(TRIAL_QUESTIONS):
+            view.finished=True
+            view.stop()
+            await i.followup.send('Have you read, understood, and agreed to our community rules and policies?',view=WeaverTrialConfirmation(view),ephemeral=True)
+        else:
+            await reply(i,'Answer recorded. Complete the remaining questions.')
 
 class WeaverTrial(discord.ui.View):
     def __init__(self,member_id):
         super().__init__(timeout=300)
         self.member_id=member_id
         self.answers={}
-        for j in range(5): self.add_item(WeaverTrialSelect(j))
+        self.finished=False
+        for j in range(len(TRIAL_QUESTIONS)): self.add_item(WeaverTrialSelect(j))
     async def interaction_check(self,i):
         return i.user.id==self.member_id and i.guild and i.guild.id==GUILD.id
 
-# Five selects use all component rows; grade after the final selection.
+class WeaverTrialConfirmation(discord.ui.View):
+    def __init__(self,trial):
+        super().__init__(timeout=300)
+        self.trial=trial
+        self.used=False
+    async def interaction_check(self,i):
+        return i.user.id==self.trial.member_id and i.guild and i.guild.id==GUILD.id
+    @discord.ui.button(label='Yes, I agree',style=discord.ButtonStyle.success)
+    async def agree(self,i,button):
+        if self.used: return await reply(i,'Already submitted.')
+        self.used=True
+        self.stop()
+        await i.response.defer(ephemeral=True,thinking=True)
+        try: await trial_grade(i,self.trial)
+        except Exception as e: await reply(i,'Trial failed: '+str(e)[:500])
+    @discord.ui.button(label='Not yet',style=discord.ButtonStyle.secondary)
+    async def later(self,i,button):
+        self.used=True
+        self.stop()
+        await i.response.edit_message(content='Please review the rules and policies before beginning again.',view=None)
+    @discord.ui.button(label='I do not agree',style=discord.ButtonStyle.danger)
+    async def decline(self,i,button):
+        self.used=True
+        self.stop()
+        await i.response.edit_message(content='First Weaver has not been granted.',view=None)
+
 async def trial_grade(i,view):
     g=i.guild
     async with lock:
@@ -974,17 +1008,6 @@ async def trial_grade(i,view):
         await audit(g,'Weaver Trial passed by '+str(m.id))
         await reply(i,'Trial passed! First Weaver granted. Visit #beta-access.')
 
-async def _trial_select_callback(self,i):
-    await i.response.defer(ephemeral=True)
-    self.view.answers[self.index]=int(self.values[0])
-    if len(self.view.answers)==len(TRIAL_QUESTIONS):
-        self.view.stop()
-        try: await trial_grade(i,self.view)
-        except Exception as e: await reply(i,'Trial failed: '+str(e)[:500])
-    else:
-        await reply(i,'Answer recorded. Complete the remaining questions.')
-WeaverTrialSelect.callback=_trial_select_callback
-
 class WeaverTrialPanel(discord.ui.View):
     def __init__(self): super().__init__(timeout=None)
     @discord.ui.button(label="Begin the Weaver's Trial",style=discord.ButtonStyle.primary,custom_id='scribe:weaver_trial:v1')
@@ -996,14 +1019,44 @@ class WeaverTrialPanel(discord.ui.View):
         if beta(i.guild,m): return await reply(i,'You already have beta access.')
         if not eligible or not visitor or not reject or eligible not in m.roles or visitor not in m.roles or reject in m.roles or m.pending:
             return await reply(i,'Complete eligible native onboarding and accept the rules first.')
-        await i.followup.send('Choose one answer for each question. Your final selection submits the trial. You may retry anytime.',view=WeaverTrial(m.id),ephemeral=True)
+        await i.followup.send('Choose one answer for each of the five questions, then confirm that you have read, understood and agreed to the rules and policies.',view=WeaverTrial(m.id),ephemeral=True)
 
 async def publish_trial(g,rules):
+    must=channel(g,'must-read')
+    access=channel(g,'beta-access')
+    body=(
+        "### ⚔️ The Weaver's Trial\n\n"
+        "Greetings, traveller! Before embarking on your journey, learn about our community and its guiding principles.\n\n"
+        "### 📖 Before Taking the Trial\n"
+        f"- Read {rules.mention} and {must.mention if must else '#must-read'}.\n"
+        "- Familiarise yourself with our creative ownership and AI policies.\n"
+        f"- Complete the trial to earn **First Weaver** and unlock {access.mention if access else '#beta-access'}.\n\n"
+        "### 🪶 Choose Your Creative Path\n"
+        "- **Worldbuilder** — Craft worlds, cultures, histories, kingdoms and lore.\n"
+        "- **Storyteller** — Bring characters, stories and novels to life.\n"
+        "- **Realmkeeper** — Manage fictional realms, roleplaying adventures and campaigns.\n"
+        "You may also embrace all three creative paths through Channels & Roles.\n\n"
+        "### 🤝 The Weaver's Code\n"
+        "Treat fellow members with kindness, courtesy and respect. AI assistance is entirely optional. Respect the creative choices of others, whether they use AI or not.\n\n"
+        "At the end of the trial, confirm that you have read, understood and agreed to our community rules and policies.\n\n"
+        "May wisdom guide your journey, adventurer!"
+    )
     async for msg in rules.history(limit=100):
         if msg.author.id==client.user.id and msg.content.startswith("### ⚔️ The Weaver's Trial"):
-            await msg.edit(content="### ⚔️ The Weaver's Trial\nRead #rules and #must-read, then complete this short trial to earn First Weaver and unlock #beta-access. Unlimited retries; AI is optional.",view=WeaverTrialPanel(),allowed_mentions=MENTIONS)
+            await msg.edit(content=body,view=WeaverTrialPanel(),allowed_mentions=MENTIONS)
             return
-    await rules.send("### ⚔️ The Weaver's Trial\nRead #rules and #must-read, then complete this short trial to earn First Weaver and unlock #beta-access. Unlimited retries; AI is optional.",view=WeaverTrialPanel(),allowed_mentions=MENTIONS)
+    await rules.send(body,view=WeaverTrialPanel(),allowed_mentions=MENTIONS)
+
+@tree.command(name='refresh_trial',description='Refresh the Weaver Trial message in rules',guild=GUILD)
+async def refresh_trial(i:discord.Interaction):
+    if not owner(i.guild,i.user): return await reply(i,'Loreweaver only.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        rules=channel(i.guild,'rules')
+        if not rules: return await reply(i,'Expected exactly one #rules channel.')
+        await publish_trial(i.guild,rules)
+        await reply(i,'Weaver Trial message refreshed.')
+    except Exception as e: await reply(i,'Refresh failed: '+str(e)[:500])
 
 _trial_previous_hook=client.setup_hook
 async def _trial_hook():
