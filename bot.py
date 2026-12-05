@@ -787,7 +787,7 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
             ai_title='Weaverium has optional AI-assisted features that can be turned off. Would you use them?'
             code_title="Will you honour the Weaver's Code?"
             creator_title='What will you use Weaverium for?'
-            names=('Visitor','Worldbuilder','Storyteller','Realmkeeper','Trial Eligible','AI Opt-out')
+            names=('Visitor','Worldbuilder','Storyteller','Realmkeeper','Trial Eligible','AI Opt-out','Arcane User')
             extra={}
             for name in names:
                 matches=[x for x in roles if x.name==name]
@@ -802,7 +802,7 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
             specs=[
                 ('How did you discover Weaverium?',True,[(x,'',()) for x in ['Threads','Facebook','Instagram','LinkedIn','Reddit','Discord','Google / Search Engine','Friend or referral','Somewhere else']]),
                 (creator_title,True,[('Worldbuilder','Create worlds, cultures, kingdoms and lore.',('Worldbuilder',)),('Storyteller','Write stories, novels and characters.',('Storyteller',)),('Realmkeeper','Manage campaigns and fictional realms.',('Realmkeeper',)),('Combination','A little bit of everything.',('Worldbuilder','Storyteller','Realmkeeper'))]),
-                (ai_title,True,[('Yes! A little arcane assistance','I am open to optional AI tools.',('Trial Eligible',)),('Perhaps, when I need it.','I may use AI for certain tasks.',('Trial Eligible',)),('Nope! Let me create in peace!','I prefer creating without AI.',('Trial Eligible',)),('Not sure yet','I can decide later in app settings.',('Trial Eligible',)),('🚫 AI SLOP. IM OUTTA HERE!','I do not wish to participate.',('AI Opt-out',))]),
+                (ai_title,True,[('Yes! A little arcane assistance','I am open to optional AI tools.',('Trial Eligible','Arcane User')),('Perhaps, when I need it.','I may use AI for certain tasks.',('Trial Eligible','Arcane User')),('Nope! Let me create in peace!','I prefer creating without AI.',('Trial Eligible',)),('Not sure yet','I can decide later in app settings.',('Trial Eligible',)),('🚫 AI SLOP. IM OUTTA HERE!','I do not wish to participate.',('AI Opt-out',))]),
                 (code_title,True,[("I solemnly swear to honour the Weaver's Code!",'Be polite, respect others and read and follow the rules.',('Visitor',)),("I'd like to read the rules first.",'Read the rules before taking the trial.',('Visitor',)),("This community isn't for me.",'No participation requested.',())])]
             old=current.get('prompts',[]); titles={x[0] for x in specs}
             retired={'Your worlds belong to you. Read #must-read for our ownership and privacy policy.','Are you ready to create your worlds?','What brings you to Weaverium?','AI assistance is optional and can be disabled. Would you use it?','AI helped build Weaverium, but humans guide it. Optional AI can be turned off. Your preference?','AI helped build Weaverium, but humans guide it. Optional AI tools can be turned off. Your preference?'}
@@ -1010,6 +1010,35 @@ async def trial_grade(i,view):
 
 class WeaverTrialPanel(discord.ui.View):
     def __init__(self): super().__init__(timeout=None)
+    @discord.ui.select(placeholder='Choose your AI preference',custom_id='scribe:arcane_preference:v1',row=2,options=[
+        discord.SelectOption(label='Yes! A little arcane assistance',value='yes',emoji='🔮'),
+        discord.SelectOption(label='Perhaps, when I need it.',value='perhaps'),
+        discord.SelectOption(label='Nope! Let me create in peace!',value='no'),
+        discord.SelectOption(label='Not sure yet',value='unsure')])
+    async def arcane_preference(self,i,select):
+        await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            g=i.guild
+            if not g or g.id!=GUILD.id: return await reply(i,'Use this in Weaverium.')
+            async with lock:
+                m=await g.fetch_member(i.user.id)
+                reject=role(g,'AI Opt-out')
+                if not reject or reject in m.roles or m.pending or not beta(g,m):
+                    return await reply(i,'Complete the Weaver Trial before choosing an AI preference.')
+                arcane=role(g,'Arcane User')
+                if not arcane or arcane.managed or arcane>=g.me.top_role or arcane.permissions.value:
+                    return await reply(i,'The Arcane User role is not configured safely. Contact staff.')
+                raw_channels=await client.http.get_all_guild_channels(g.id)
+                if any(int(o.get('allow',0)) for c in raw_channels for o in c.get('permission_overwrites',[]) if str(o.get('id'))==str(arcane.id) and int(o.get('type',0))==0):
+                    return await reply(i,'Arcane User has explicit channel grants. Contact staff.')
+                if select.values[0] in ('yes','perhaps'):
+                    if arcane not in m.roles: await m.add_roles(arcane,reason='Member opted into Arcane User identity')
+                    await reply(i,'Welcome, Arcane User! A little arcane assistance awaits. AI remains optional and your app settings are unchanged.')
+                else:
+                    if arcane in m.roles: await m.remove_roles(arcane,reason='Member changed AI preference')
+                    await reply(i,'Your preference has been recorded through your Arcane User role. AI remains optional and your beta access and app settings are unchanged.')
+        except Exception as e: await reply(i,'AI preference update failed: '+str(e)[:500])
+
     @discord.ui.select(placeholder='Choose your creative path',custom_id='scribe:creative_path:v1',row=1,options=[
         discord.SelectOption(label='Worldbuilder',value='Worldbuilder',emoji='🌍'),
         discord.SelectOption(label='Storyteller',value='Storyteller',emoji='🪶'),
@@ -1061,6 +1090,8 @@ async def publish_trial(g,rules):
         "- **Storyteller** — Bring characters, stories and novels to life.\n"
         "- **Realmkeeper** — Manage fictional realms, roleplaying adventures and campaigns.\n"
         "Already a First Weaver? Choose your path using the menu below. Select Combination to embrace all three.\n\n"
+        "### 🔮 Arcane Assistance\n"
+        "Open to optional AI assistance? Choose Yes or Perhaps in the AI preference menu to receive **Arcane User**. Other preferences need no additional role. This does not change your app settings.\n\n"
         "### 🤝 The Weaver's Code\n"
         "Treat fellow members with kindness, courtesy and respect. AI assistance is entirely optional. Respect the creative choices of others, whether they use AI or not.\n\n"
         "At the end of the trial, confirm that you have read, understood and agreed to our community rules and policies.\n\n"
