@@ -718,7 +718,7 @@ Human creativity comes first. We respect artists, writers and developers and enc
 ## 🤝 The Weaver's Code
 Be kind, polite and respectful. Respect differing opinions and creative ownership. Offer constructive feedback, avoid harassment and discrimination, and read and follow #rules and #must-read.
 ## ⚔️ Your Adventure
-Beta participation is voluntary. Keep independent backups of important work. Accept the Weaver's Code during Discord onboarding to receive First Weaver and find the app link in #beta-access. No separate bot questionnaire is needed."""
+Beta participation is voluntary. Keep independent backups of important work. Read the Weaver's Code and complete the trial in #rules to receive First Weaver and find the app link in #beta-access."""
 
 @tree.command(name='native_weaverium',description='Preview or migrate to native Discord onboarding',guild=GUILD)
 async def native_weaverium(i:discord.Interaction,apply:bool=False):
@@ -783,36 +783,56 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
             route=lambda method: NativeRoute(method,'/guilds/{guild_id}/onboarding',guild_id=g.id)
             current=await client.http.request(route('GET'))
             if not current.get('enabled'): raise RuntimeError('Enable native Discord onboarding first using Server Settings or the existing Gateway setup')
-            # SCRIBE_NATIVE_FOUR_V2
-            ai_old='AI assistance is optional and can be disabled. Would you use it?'
-            ai_title='AI helped build Weaverium, but humans guide it. Optional AI can be turned off. Your preference?'
+            # SCRIBE_TRIAL_V1
+            ai_title='Weaverium has optional AI-assisted features that can be turned off. Would you use them?'
             code_title="Will you honour the Weaver's Code?"
+            creator_title='What will you use Weaverium for?'
+            names=('Visitor','Worldbuilder','Storyteller','Realmkeeper','Trial Eligible','AI Opt-out')
+            extra={}
+            for name in names:
+                matches=[x for x in roles if x.name==name]
+                if len(matches)>1: raise RuntimeError('Duplicate role: '+name)
+                if matches:
+                    rr=matches[0]
+                    if rr.managed or rr>=me.top_role or rr.permissions.value: raise RuntimeError('Expected manageable zero-permission identity role: '+name)
+                    for cc in channels:
+                        ow=cc.overwrites_for(rr)
+                        if ow.pair()[0].value: raise RuntimeError('Review explicit channel grants for '+name+' in '+cc.name)
+                    extra[name]=rr
             specs=[
-                ('How did you discover Weaverium?',True,[(x,'',False) for x in ['Threads','Facebook','Instagram','LinkedIn','Reddit','Discord','Google / Search Engine','Friend or referral','Somewhere else']]),
-                ('What brings you to Weaverium?',False,[(x,'',False) for x in ['Creative writing / novels','Worldbuilding / lore','D&D / tabletop campaigns','Original characters / roleplay','Fanfiction','Game development','Personal notebook','Just exploring']]),
-                (ai_title,True,[('Yes! A little arcane assistance','I am open to optional AI tools.',False),('Nope! Let me create in peace!','I prefer creating without AI.',False),('Perhaps, when I need it.','I may use AI for certain tasks.',False),('Not sure yet','I can decide later in app settings.',False)]),
-                (code_title,True,[("I solemnly swear to honour the Weaver's Code!",'Be kind and polite, respect creative choices and ownership, and read and follow the rules.',True),("I'd like to read the rules first.",'Read the rules and must-read before accepting.',False)])]
+                ('How did you discover Weaverium?',True,[(x,'',()) for x in ['Threads','Facebook','Instagram','LinkedIn','Reddit','Discord','Google / Search Engine','Friend or referral','Somewhere else']]),
+                (creator_title,True,[('Worldbuilder','Create worlds, cultures, kingdoms and lore.',('Worldbuilder',)),('Storyteller','Write stories, novels and characters.',('Storyteller',)),('Realmkeeper','Manage campaigns and fictional realms.',('Realmkeeper',)),('Combination','A little bit of everything.',('Worldbuilder','Storyteller','Realmkeeper'))]),
+                (ai_title,True,[('Yes! A little arcane assistance','I am open to optional AI tools.',('Trial Eligible',)),('Perhaps, when I need it.','I may use AI for certain tasks.',('Trial Eligible',)),('Nope! Let me create in peace!','I prefer creating without AI.',('Trial Eligible',)),('Not sure yet','I can decide later in app settings.',('Trial Eligible',)),('🚫 AI SLOP. IM OUTTA HERE!','I do not wish to participate.',('AI Opt-out',))]),
+                (code_title,True,[("I solemnly swear to honour the Weaver's Code!",'Be polite, respect others and read and follow the rules.',('Visitor',)),("I'd like to read the rules first.",'Read the rules before taking the trial.',('Visitor',)),("This community isn't for me.",'No participation requested.',())])]
             old=current.get('prompts',[]); titles={x[0] for x in specs}
-            retired={'Your worlds belong to you. Read #must-read for our ownership and privacy policy.','Are you ready to create your worlds?'}
+            retired={'Your worlds belong to you. Read #must-read for our ownership and privacy policy.','Are you ready to create your worlds?','What brings you to Weaverium?','AI assistance is optional and can be disabled. Would you use it?','AI helped build Weaverium, but humans guide it. Optional AI can be turned off. Your preference?','AI helped build Weaverium, but humans guide it. Optional AI tools can be turned off. Your preference?'}
+            allowed_ids={str(r.id)}|{str(x.id) for x in extra.values()}
             for q in old:
-                if q['title'] not in titles and q['title'] not in retired and q['title']!=ai_old:
-                    raise RuntimeError('Unrecognised native question: '+q['title']+'; review in Server Settings before replacing it')
-                if any(any(str(x)!=str(r.id) for x in o.get('role_ids',[])) for o in q['options']):
-                    raise RuntimeError('Existing question grants another role; review it manually')
+                if q['title'] not in titles and q['title'] not in retired:
+                    raise RuntimeError('Unrecognised native question: '+q['title'])
+                if any(any(str(x) not in allowed_ids for x in o.get('role_ids',[])) for o in q['options']):
+                    raise RuntimeError('Existing question grants an unrelated role; review manually')
+            if not apply:
+                return await reply(i,'Preview: four questions; create missing identity roles: '+(', '.join(n for n in names if n not in extra) or 'none')+'. All new First Weaver grants require the trial. AI Opt-out blocks the trial. Existing First Weavers are not bulk modified. Channel posting restrictions require separate review.')
+            backup=Path(__file__).with_name('native-onboarding-backup-'+str(native_time.time_ns())+'.json')
+            backup.write_text(json.dumps(current,indent=2))
+            stage='create trial roles'
+            for name in names:
+                if name not in extra:
+                    extra[name]=await g.create_role(name=name,permissions=discord.Permissions.none(),reason='Weaver onboarding identity')
             result=[]
             base=(int(native_time.time()*1000)-1420070400000)<<22; seq=0
             def new_id():
                 nonlocal seq
                 seq+=1; return str(base+seq)
             for title,single,choices in specs:
-                prev=next((q for q in old if q['title']==title or (title==ai_title and q['title']==ai_old)),{}); opts=[]
-                for label,desc,grant in choices:
+                prev=next((q for q in old if q['title']==title),{}); opts=[]
+                for label,desc,grants in choices:
                     prior=next((o for o in prev.get('options',[]) if o['title']==label),{})
-                    opts.append(dict(id=prior.get('id') or new_id(),title=label,description=desc or None,channel_ids=[str(must.id),str(rules.id),str(access.id)] if grant else [str(must.id),str(rules.id)],role_ids=[str(r.id)] if grant else []))
+                    opts.append(dict(id=prior.get('id') or new_id(),title=label,description=desc or None,channel_ids=[str(must.id),str(rules.id)],role_ids=[str(extra[n].id) for n in grants]))
                 result.append(dict(id=prev.get('id') or new_id(),type=0,title=title,options=opts,single_select=single,required=True,in_onboarding=True))
             # Retain existing default channels/mode; never create channels or change permissions.
             payload=dict(prompts=result,default_channel_ids=current['default_channel_ids'],mode=current.get('mode',0),enabled=True)
-            if not apply: return await reply(i,'Preview: '+str(len(result))+' native questions; four Weaverium questions. Facebook is consolidated. AI preference grants no role; only acceptance of the Weaver\’s Code grants First Weaver. Existing defaults retained. Retire custom panel only after successful native update. Rules Screening must be checked separately.')
             backup=Path(__file__).with_name('native-onboarding-backup-'+str(native_time.time_ns())+'.json'); backup.write_text(json.dumps(current,indent=2))
             stage='update native questions'
             updated=await client.http.request(route('PUT'),json=payload,reason='Loreweaver approved native-only onboarding')
@@ -828,7 +848,8 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
                 except discord.NotFound:
                     await must.send(NATIVE_POLICY.replace('#rules',rules.mention),allowed_mentions=MENTIONS)
             else: await must.send(NATIVE_POLICY.replace('#rules',rules.mention),allowed_mentions=MENTIONS)
-            await reply(i,'Native onboarding updated; custom questionnaire retired. Preview in Server Settings > Onboarding and enable/check Rules Screening. Existing roles and historical records untouched.')
+            await publish_trial(g,rules)
+            await reply(i,'Native onboarding and trial updated. Check Rules Screening and visitor channel permissions separately. No existing member roles were bulk modified.')
         except Exception as e: await reply(i,'Migration stopped at '+stage+': '+str(e)[:1200])
 # SCRIBE_NATIVE_ONLY_END
 
@@ -907,5 +928,87 @@ async def scribe_direct_reply(i: discord.Interaction, message_link: str, message
         print('Direct reply preview failed:', repr(e), flush=True)
         await i.followup.send('Reply preview failed: ' + str(e)[:1500], ephemeral=True)
 
+
+
+TRIAL_QUESTIONS = [
+    ('Is AI assistance mandatory?', ['Yes, everyone must use AI','No, it is entirely optional','Only beta testers must use AI'],1),
+    ('Who owns your original creative work?', ['Weaverium','The original creator','The entire community'],1),
+    ('How should you treat different AI preferences?', ['Mock them','Start an argument','Respect them and remain polite'],2),
+    ('Where should you report bugs or suggest features?', ['Random channels','#report-a-bug and #feature-requests','Spam administrators'],1),
+    ('Is beta participation mandatory?', ['Yes','No, it is voluntary'],1)
+]
+class WeaverTrialSelect(discord.ui.Select):
+    def __init__(self,index):
+        question, choices, correct=TRIAL_QUESTIONS[index]
+        super().__init__(placeholder=question, options=[discord.SelectOption(label=x,value=str(j)) for j,x in enumerate(choices)],row=index)
+        self.index=index
+    async def callback(self,i):
+        self.view.answers[self.index]=int(self.values[0])
+        await i.response.defer()
+
+class WeaverTrial(discord.ui.View):
+    def __init__(self,member_id):
+        super().__init__(timeout=300)
+        self.member_id=member_id
+        self.answers={}
+        for j in range(5): self.add_item(WeaverTrialSelect(j))
+    async def interaction_check(self,i):
+        return i.user.id==self.member_id and i.guild and i.guild.id==GUILD.id
+
+# Five selects use all component rows; grade after the final selection.
+async def trial_grade(i,view):
+    g=i.guild
+    async with lock:
+        m=await g.fetch_member(i.user.id)
+        eligible=role(g,'Trial Eligible'); visitor=role(g,'Visitor'); reject=role(g,'AI Opt-out'); first=role(g,'First Weaver')
+        if not all((eligible,visitor,reject,first)): return await reply(i,'Trial roles are not configured. Contact staff.')
+        if first in m.roles: return await reply(i,'You already have First Weaver.')
+        if reject in m.roles or eligible not in m.roles or visitor not in m.roles or m.pending:
+            return await reply(i,'Complete eligible onboarding and accept Discord rules first.')
+        if any(view.answers.get(j)!=q[2] for j,q in enumerate(TRIAL_QUESTIONS)):
+            return await reply(i,'Not quite! Read the rules and retry the trial.')
+        if first.managed or first>=g.me.top_role: return await reply(i,'First Weaver role requires staff review.')
+        if first.permissions.administrator or first.permissions.manage_roles or first.permissions.manage_guild or first.permissions.manage_channels or first.permissions.kick_members or first.permissions.ban_members or first.permissions.moderate_members:
+            return await reply(i,'First Weaver permissions require staff review.')
+        await m.add_roles(first,reason='Passed Weaver Trial')
+        await audit(g,'Weaver Trial passed by '+str(m.id))
+        await reply(i,'Trial passed! First Weaver granted. Visit #beta-access.')
+
+async def _trial_select_callback(self,i):
+    await i.response.defer(ephemeral=True)
+    self.view.answers[self.index]=int(self.values[0])
+    if len(self.view.answers)==len(TRIAL_QUESTIONS):
+        self.view.stop()
+        try: await trial_grade(i,self.view)
+        except Exception as e: await reply(i,'Trial failed: '+str(e)[:500])
+    else:
+        await reply(i,'Answer recorded. Complete the remaining questions.')
+WeaverTrialSelect.callback=_trial_select_callback
+
+class WeaverTrialPanel(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None)
+    @discord.ui.button(label="Begin the Weaver's Trial",style=discord.ButtonStyle.primary,custom_id='scribe:weaver_trial:v1')
+    async def begin(self,i,button):
+        if not i.guild or i.guild.id!=GUILD.id: return await reply(i,'Use this in Weaverium.')
+        await i.response.defer(ephemeral=True)
+        m=await i.guild.fetch_member(i.user.id)
+        eligible=role(i.guild,'Trial Eligible'); visitor=role(i.guild,'Visitor'); reject=role(i.guild,'AI Opt-out')
+        if beta(i.guild,m): return await reply(i,'You already have beta access.')
+        if not eligible or not visitor or not reject or eligible not in m.roles or visitor not in m.roles or reject in m.roles or m.pending:
+            return await reply(i,'Complete eligible native onboarding and accept the rules first.')
+        await i.followup.send('Choose one answer for each question. Your final selection submits the trial. You may retry anytime.',view=WeaverTrial(m.id),ephemeral=True)
+
+async def publish_trial(g,rules):
+    async for msg in rules.history(limit=100):
+        if msg.author.id==client.user.id and msg.content.startswith("### ⚔️ The Weaver's Trial"):
+            await msg.edit(content="### ⚔️ The Weaver's Trial\nRead #rules and #must-read, then complete this short trial to earn First Weaver and unlock #beta-access. Unlimited retries; AI is optional.",view=WeaverTrialPanel(),allowed_mentions=MENTIONS)
+            return
+    await rules.send("### ⚔️ The Weaver's Trial\nRead #rules and #must-read, then complete this short trial to earn First Weaver and unlock #beta-access. Unlimited retries; AI is optional.",view=WeaverTrialPanel(),allowed_mentions=MENTIONS)
+
+_trial_previous_hook=client.setup_hook
+async def _trial_hook():
+    client.add_view(WeaverTrialPanel())
+    await _trial_previous_hook()
+client.setup_hook=_trial_hook
 
 client.run(TOKEN)
