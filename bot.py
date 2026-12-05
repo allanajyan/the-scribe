@@ -1292,8 +1292,18 @@ async def announce_paths(i:discord.Interaction,apply:bool=False):
             links=[channel(g,x[0]) for x in CREATIVE_CHANNELS.values()]
             if not all(links): raise RuntimeError('Create the three creative channels first.')
             marker='### 🪶 Choose Your Creative Path'
-            body=(first.mention+'\n\n'+marker+'\n\nFirst Weavers, your creative paths await! Visit '+rules.mention+
-                ' and use the menu on **The Weaver\'s Trial** to choose Worldbuilder, Storyteller, Realmkeeper or Combination. Existing First Weavers do not need to retake the trial.\n\nExplore our new discussion channels: '+', '.join(c.mention for c in links)+'.\n\nHappy weaving!')
+            body=(first.mention+'\n\n'+marker+'!\n\n'
+                'Hello, First Weavers!\n\n'
+                'To help us customise your community experience, we invite you to choose a creative path that best represents your interests:\n\n'
+                '🌍 **Worldbuilder** — Create worlds, kingdoms, cultures, histories and lore.\n\n'
+                '📖 **Storyteller** — Bring characters, stories and novels to life.\n\n'
+                '🏰 **Realmkeeper** — Explore roleplaying, tabletop campaigns and fictional realms.\n\n'
+                '✨ **Combination** — Embrace all three creative paths!\n\n'
+                'Head over to '+rules.mention+' and look for **The Weaver\'s Trial** to select your preferred path and receive the appropriate roles.\n\n'
+                'Existing First Weavers do not need to retake the trial. Simply choose your creative path!\n\n'
+                'We have also opened dedicated discussion channels where you can connect with fellow creatives, exchange ideas and share inspiration.\n\n'
+                + '\n'.join('- '+c.mention for c in links)
+                + '\n\nMay you find your fellow adventurers and make yourselves at home in our growing realm.\n\nHappy weaving!\n— The Scribe 🪶')
             key='creative_paths_announcement_v1'
             if setting(key,''): return await reply(i,'The one-time announcement was already sent.')
             if not apply: return await reply(i,'Preview only: will notify First Weaver in #announcements. Run /announce_paths apply:True to send.')
