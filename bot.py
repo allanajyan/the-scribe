@@ -1064,4 +1064,139 @@ async def _trial_hook():
     await _trial_previous_hook()
 client.setup_hook=_trial_hook
 
+
+# SCRIBE_DAILY_SWEEP_V1
+from discord.ext import tasks
+SWEEP_TZ=datetime.timezone(datetime.timedelta(hours=8))
+SWEEP_TIME=datetime.time(hour=4,tzinfo=SWEEP_TZ)
+SWEEP_LOCK=asyncio.Lock()
+
+def sweep_exempt(g,m):
+    return (m.bot or m.id==g.owner_id or m.guild_permissions.administrator
+            or m.guild_permissions.manage_guild or m.guild_permissions.manage_roles
+            or m.guild_permissions.kick_members or m.guild_permissions.ban_members
+            or m.guild_permissions.moderate_members
+            or any(r.name in ('First Weaver','Loreweaver','Lorekeeper','Sentinel') for r in m.roles))
+
+def sweep_role(g):
+    r=role(g,'AI Opt-out')
+    if not r: raise RuntimeError('Expected exactly one AI Opt-out role.')
+    if not client.intents.members: raise RuntimeError('Enable Server Members Intent in Discord and SCRIBE_MEMBERS_INTENT=true.')
+    if not g.me or not g.me.guild_permissions.kick_members: raise RuntimeError('The Scribe requires Kick Members permission.')
+    if r.managed or r>=g.me.top_role: raise RuntimeError('AI Opt-out role must be below The Scribe.')
+    return r
+
+async def sweep_members(g,execute=False):
+    async with SWEEP_LOCK:
+        r=sweep_role(g)
+        candidates=[]; protected=[]; blocked=[]; removed=[]; failed=[]
+        async for m in g.fetch_members(limit=None):
+            if r not in m.roles: continue
+            if sweep_exempt(g,m): protected.append(m.id)
+            elif m.top_role>=g.me.top_role: blocked.append(m.id)
+            else: candidates.append(m.id)
+        if execute:
+            for uid in candidates:
+                try:
+                    m=await g.fetch_member(uid)
+                    if r not in m.roles or sweep_exempt(g,m) or m.top_role>=g.me.top_role: continue
+                    try:
+                        await asyncio.wait_for(m.send('Farewell, traveller! You selected the option indicating you do not wish to participate in Weaverium. We respect your decision and wish you well on your creative adventures. You may rejoin if you change your mind.'),timeout=10)
+                    except (discord.HTTPException,asyncio.TimeoutError): pass
+                    m=await g.fetch_member(uid)
+                    if r not in m.roles or sweep_exempt(g,m) or m.top_role>=g.me.top_role: continue
+                    await m.kick(reason='Daily Sweep: member selected AI Opt-out')
+                    removed.append(uid)
+                    await audit(g,'Daily Sweep removed member '+str(uid)+' (AI Opt-out).')
+                except discord.NotFound: continue
+                except Exception as e:
+                    failed.append(uid)
+                    print('Daily Sweep member failure',uid,type(e).__name__,flush=True)
+            save_setting('daily_sweep_last',datetime.datetime.now(SWEEP_TZ).isoformat())
+            await audit(g,'Daily Sweep complete: removed '+str(len(removed))+', protected '+str(len(protected))+', hierarchy blocked '+str(len(blocked))+', errors '+str(len(failed))+'. Protected member IDs: '+', '.join(map(str,protected))[:900])
+        def ids(xs): return ', '.join(map(str,xs[:30]))+(' (more)' if len(xs)>30 else '') if xs else 'none'
+        return ('Daily Sweep '+('result' if execute else 'preview')+'\nEligible: '+str(len(candidates))+' — '+ids(candidates)+'\nProtected: '+str(len(protected))+' — '+ids(protected)+'\nHierarchy blocked: '+str(len(blocked))+' — '+ids(blocked)+'\nRemoved: '+str(len(removed))+'; errors: '+str(len(failed)))
+
+@tasks.loop(time=SWEEP_TIME)
+async def daily_sweep():
+    if setting('daily_sweep_enabled','false')!='true': return
+    g=client.get_guild(GUILD.id)
+    if not g: return
+    last=setting('daily_sweep_last','')
+    if last:
+        try:
+            if datetime.datetime.fromisoformat(last).astimezone(SWEEP_TZ).date()==datetime.datetime.now(SWEEP_TZ).date(): return
+        except ValueError: pass
+    try: await sweep_members(g,True)
+    except Exception as e:
+        print('Daily Sweep failed:',repr(e),flush=True)
+        await audit(g,'Daily Sweep failed: '+str(e)[:500])
+
+@daily_sweep.before_loop
+async def _before_daily_sweep():
+    await client.wait_until_ready()
+
+sweep_group=app_commands.Group(name='sweep',description='Owner-only AI Opt-out cleanup')
+@sweep_group.command(name='preview',description='Preview members eligible for removal')
+async def sweep_preview(i:discord.Interaction):
+    if not owner(i.guild,i.user): return await reply(i,'Loreweaver only.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try: await reply(i,await sweep_members(i.guild))
+    except Exception as e: await reply(i,'Sweep preview failed: '+str(e)[:500])
+
+class SweepApproval(discord.ui.View):
+    def __init__(self,guild_id,user_id):
+        super().__init__(timeout=120)
+        self.guild_id=guild_id; self.user_id=user_id; self.used=False
+    async def interaction_check(self,i):
+        return bool(owner(i.guild,i.user) and i.guild.id==self.guild_id and i.user.id==self.user_id)
+    @discord.ui.button(label='Run sweep now',style=discord.ButtonStyle.danger)
+    async def confirm(self,i,button):
+        if self.used: return await reply(i,'Already handled.')
+        self.used=True; self.stop()
+        await i.response.defer(ephemeral=True,thinking=True)
+        try: await reply(i,await sweep_members(i.guild,True))
+        except Exception as e: await reply(i,'Sweep failed: '+str(e)[:500])
+    @discord.ui.button(label='Cancel',style=discord.ButtonStyle.secondary)
+    async def cancel(self,i,button):
+        self.used=True; self.stop()
+        await i.response.edit_message(content='Sweep cancelled.',view=None)
+
+@sweep_group.command(name='run',description='Preview and confirm immediate cleanup')
+async def sweep_run(i:discord.Interaction):
+    if not owner(i.guild,i.user): return await reply(i,'Loreweaver only.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        preview=await sweep_members(i.guild)
+        await i.followup.send(preview[:1600]+'\nConfirm to rescan and kick eligible members.',view=SweepApproval(i.guild.id,i.user.id),ephemeral=True)
+    except Exception as e: await reply(i,'Sweep failed: '+str(e)[:500])
+
+@sweep_group.command(name='status',description='Show daily sweep status')
+async def sweep_status(i:discord.Interaction):
+    if not owner(i.guild,i.user): return await reply(i,'Loreweaver only.')
+    await reply(i,'Automatic sweep: '+('enabled' if setting('daily_sweep_enabled','false')=='true' else 'paused')+'\nSchedule: 4:00 AM Philippine time daily.\nLast completed: '+(setting('daily_sweep_last','') or 'Never')+'\nScheduler running: '+str(daily_sweep.is_running()))
+
+@sweep_group.command(name='pause',description='Pause automatic cleanup')
+async def sweep_pause(i:discord.Interaction):
+    if not owner(i.guild,i.user): return await reply(i,'Loreweaver only.')
+    save_setting('daily_sweep_enabled','false')
+    await reply(i,'Automatic sweep paused. An already running sweep may finish.')
+
+@sweep_group.command(name='resume',description='Enable daily cleanup at 4 AM Philippine time')
+async def sweep_resume(i:discord.Interaction):
+    if not owner(i.guild,i.user): return await reply(i,'Loreweaver only.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        sweep_role(i.guild)
+        save_setting('daily_sweep_enabled','true')
+        await reply(i,'Daily sweep enabled for 4:00 AM Philippine time. Existing First Weavers, staff and bots are exempt.')
+    except Exception as e: await reply(i,'Cannot enable sweep: '+str(e)[:500])
+
+tree.add_command(sweep_group,guild=GUILD)
+_sweep_previous_hook=client.setup_hook
+async def _sweep_hook():
+    await _sweep_previous_hook()
+    if not daily_sweep.is_running(): daily_sweep.start()
+client.setup_hook=_sweep_hook
+
 client.run(TOKEN)
