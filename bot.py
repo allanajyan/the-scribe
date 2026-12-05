@@ -710,12 +710,15 @@ def native_active():
     return bool(DB.execute('SELECT 1 FROM native_onboarding_migration WHERE guild=?',(GUILD.id,)).fetchone())
 
 NATIVE_POLICY = """# 🪶 Your Worlds Belong to You
-Weaverium is an independent writing and worldbuilding app. Your original stories, characters, lore and artwork remain yours. We do not claim ownership of them or intentionally publish private creations without your permission.
-## ✨ A Little Arcane Assistance
-We encourage supporting human artists and commissioning artwork. While we do not actively encourage AI-generated art over human-made creations, we recognise that skills, budget, time and accessibility can limit how creators visualise their worlds. AI can help with visual references, brainstorming, creative blocks, and organising lore and relationships.
-**AI assistance is entirely optional and can be disabled in the app.** Your native onboarding answers are not sent to Gemini by this bot. If you deliberately use AI tools, the content needed for the request may be processed by the provider. Your Discord AI preference does not set your app preference.
+Weaverium is an independent writing and worldbuilding passion project. Your original stories, characters, lore and artwork remain yours. We do not claim ownership or intentionally publish private creations without permission.
+## ✨ Our Philosophy on AI
+AI-assisted tools helped develop Weaverium, but development did not rely solely on AI. Human decisions guide its design, direction and functionality.
+Human creativity comes first. We respect artists, writers and developers and encourage supporting and commissioning artists whenever possible. Skills, budget, time and accessibility vary; optional AI tools can assist with brainstorming, visual references and organising lore, not replace human creativity.
+**AI assistance is optional and can be turned off in the app.** Respect everyone's choice to create with or without AI. Native onboarding answers are not sent to Gemini by this bot. If you deliberately use AI tools, content needed for the request may be processed by the provider. Discord preferences do not set your app preferences.
+## 🤝 The Weaver's Code
+Be kind, polite and respectful. Respect differing opinions and creative ownership. Offer constructive feedback, avoid harassment and discrimination, and read and follow #rules and #must-read.
 ## ⚔️ Your Adventure
-Beta participation is voluntary and commitment-free. Keep independent backups of important work. Read #rules, then find the app link in #beta-access after completing Discord onboarding. No separate bot questionnaire is needed."""
+Beta participation is voluntary. Keep independent backups of important work. Accept the Weaver's Code during Discord onboarding to receive First Weaver and find the app link in #beta-access. No separate bot questionnaire is needed."""
 
 @tree.command(name='native_weaverium',description='Preview or migrate to native Discord onboarding',guild=GUILD)
 async def native_weaverium(i:discord.Interaction,apply:bool=False):
@@ -766,37 +769,36 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
             route=lambda method: NativeRoute(method,'/guilds/{guild_id}/onboarding',guild_id=g.id)
             current=await client.http.request(route('GET'))
             if not current.get('enabled'): raise RuntimeError('Enable native Discord onboarding first using Server Settings or the existing Gateway setup')
-            # SCRIBE_NATIVE_SHORT_V1
+            # SCRIBE_NATIVE_FOUR_V2
+            ai_old='AI assistance is optional and can be disabled. Would you use it?'
+            ai_title='AI helped build Weaverium, but humans guide it. Optional AI tools can be turned off. Your preference?'
+            code_title="Will you honour the Weaver's Code?"
             specs=[
-                ('How did you discover Weaverium?',True,[(x,'',False) for x in ['Threads','Facebook group','Facebook (other)','Instagram','LinkedIn','Discord','Friend or referral','Somewhere else']]),
-                ('What brings you to Weaverium?',False,[(x,'',False) for x in ['Creative writing / novels','Worldbuilding / lore','D&D / tabletop campaigns','Original characters / roleplay','Fanfiction','Personal notebook','Just exploring']]),
-                ('AI assistance is optional and can be disabled. Would you use it?',True,[('Yes! A little arcane assistance','Optional help with writing, brainstorming and visual references.',True),('Nope! I hate AI. Let me create in peace!','Use Weaverium without AI assistance. Disable it in app settings.',True),('Not sure yet','Decide later in app settings. Read our full policy in #must-read.',True)])]
+                ('How did you discover Weaverium?',True,[(x,'',False) for x in ['Threads','Facebook','Instagram','LinkedIn','Reddit','Discord','Google / Search Engine','Friend or referral','Somewhere else']]),
+                ('What brings you to Weaverium?',False,[(x,'',False) for x in ['Creative writing / novels','Worldbuilding / lore','D&D / tabletop campaigns','Original characters / roleplay','Fanfiction','Game development','Personal notebook','Just exploring']]),
+                (ai_title,True,[('Yes! A little arcane assistance','I am open to optional AI tools.',False),('Nope! Let me create in peace!','I prefer creating without AI.',False),('Perhaps, when I need it.','I may use AI for certain tasks.',False),('Not sure yet','I can decide later in app settings.',False)]),
+                (code_title,True,[("I solemnly swear to honour the Weaver's Code!",'Be kind and polite, respect creative choices and ownership, and read and follow the rules.',True),("I'd like to read the rules first.",'Read the rules and must-read before accepting.',False)])]
             old=current.get('prompts',[]); titles={x[0] for x in specs}
-            # Preserve unrelated existing native questions exactly, normalising response-only emoji fields.
-            def normalize(o):
-                d={k:v for k,v in o.items() if k!='emoji'}; e=o.get('emoji') or {}
-                if e: d.update(emoji_id=e.get('id'),emoji_name=e.get('name'),emoji_animated=e.get('animated',False))
-                return d
-            result=[]
+            retired={'Your worlds belong to you. Read #must-read for our ownership and privacy policy.','Are you ready to create your worlds?'}
             for q in old:
-                if q['title'] not in titles:
-                    if q['title'] in ('Your worlds belong to you. Read #must-read for our ownership and privacy policy.','Are you ready to create your worlds?'):
-                        if any(any(str(x)!=str(r.id) for x in o.get('role_ids',[])) for o in q['options']): raise RuntimeError('Retired question grants another role; review it manually')
-                        continue
+                if q['title'] not in titles and q['title'] not in retired and q['title']!=ai_old:
                     raise RuntimeError('Unrecognised native question: '+q['title']+'; review in Server Settings before replacing it')
+                if any(any(str(x)!=str(r.id) for x in o.get('role_ids',[])) for o in q['options']):
+                    raise RuntimeError('Existing question grants another role; review it manually')
+            result=[]
             base=(int(native_time.time()*1000)-1420070400000)<<22; seq=0
             def new_id():
                 nonlocal seq
                 seq+=1; return str(base+seq)
             for title,single,choices in specs:
-                prev=next((q for q in old if q['title']==title),{}); opts=[]
+                prev=next((q for q in old if q['title']==title or (title==ai_title and q['title']==ai_old)),{}); opts=[]
                 for label,desc,grant in choices:
                     prior=next((o for o in prev.get('options',[]) if o['title']==label),{})
-                    opts.append(dict(id=prior.get('id') or new_id(),title=label,description=desc or None,channel_ids=[str(must.id),str(access.id)] if grant else [str(must.id)],role_ids=[str(r.id)] if grant else []))
+                    opts.append(dict(id=prior.get('id') or new_id(),title=label,description=desc or None,channel_ids=[str(must.id),str(rules.id),str(access.id)] if grant else [str(must.id),str(rules.id)],role_ids=[str(r.id)] if grant else []))
                 result.append(dict(id=prev.get('id') or new_id(),type=0,title=title,options=opts,single_select=single,required=True,in_onboarding=True))
             # Retain existing default channels/mode; never create channels or change permissions.
             payload=dict(prompts=result,default_channel_ids=current['default_channel_ids'],mode=current.get('mode',0),enabled=True)
-            if not apply: return await reply(i,'Preview: '+str(len(result))+' native questions; three Weaverium questions, including multi-select interests and AI preference. Every AI answer grants First Weaver. Existing defaults retained; two old questions removed. Retire custom panel only after successful native update. Rules Screening must be checked separately.')
+            if not apply: return await reply(i,'Preview: '+str(len(result))+' native questions; four Weaverium questions. Facebook is consolidated. AI preference grants no role; only acceptance of the Weaver\’s Code grants First Weaver. Existing defaults retained. Retire custom panel only after successful native update. Rules Screening must be checked separately.')
             backup=Path(__file__).with_name('native-onboarding-backup-'+str(native_time.time_ns())+'.json'); backup.write_text(json.dumps(current,indent=2))
             stage='update native questions'
             updated=await client.http.request(route('PUT'),json=payload,reason='Loreweaver approved native-only onboarding')
