@@ -785,7 +785,7 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
             if not current.get('enabled'): raise RuntimeError('Enable native Discord onboarding first using Server Settings or the existing Gateway setup')
             # SCRIBE_TRIAL_V1
             ai_title='Weaverium has optional AI-assisted features that can be turned off. Would you use them?'
-            code_title="Do you promise to respect fellow creators, their intellectual property, creative preferences and our community rules and policies, regardless of AI use?"
+            code_title="Do you promise to respect fellow creators, their creative choices, and the Weaver’s Code?"
             creator_title='What will you use Weaverium for?'
             names=('Visitor','Worldbuilder','Storyteller','Realmkeeper','Trial Eligible','AI Opt-out','Arcane User')
             extra={}
@@ -802,10 +802,10 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
             specs=[
                 ('How did you discover Weaverium?',True,[(x,'',()) for x in ['Threads','Facebook','Instagram','LinkedIn','Reddit','Discord','Google / Search Engine','Friend or referral','Somewhere else']]),
                 (creator_title,True,[('Worldbuilder','Create worlds, cultures, kingdoms and lore.',('Worldbuilder',)),('Storyteller','Write stories, novels and characters.',('Storyteller',)),('Realmkeeper','Manage campaigns and fictional realms.',('Realmkeeper',)),('Combination','A little bit of everything.',('Worldbuilder','Storyteller','Realmkeeper'))]),
-                (ai_title,True,[('Yes! A little arcane assistance','I am open to optional AI tools.',('Arcane User',)),('Perhaps, when I need it.','I may use AI for certain tasks.',('Trial Eligible','Arcane User')),('Nope! Let me create in peace!','I prefer creating without AI.',()),('Not sure yet','I can decide later in app settings.',()),('🚫 AI Slop. I’m outta here!','I don’t support anything with AI.',('AI Opt-out',))]),
-                (code_title,True,[("I solemnly swear to honour the Weaver's Code!",'I have read and agree to the rules and policies.',('First Weaver',)),("I'd like to read the rules first.",'Read the rules and policies before accepting.',('Visitor',)),("This community isn't for me.",'No participation requested.',())])]
+                (ai_title,True,[('Yes! A little arcane assistance','I am open to optional AI tools.',('Arcane User',)),('Perhaps, when I need it.','I may use AI for certain tasks.',('Arcane User',)),('Nope! Let me create in peace!','I prefer creating without AI.',()),('Not sure yet','I can decide later in app settings.',()),('🚫 AI Slop. I’m outta here!','I don’t support anything with AI.',('AI Opt-out',))]),
+                (code_title,True,[("I solemnly swear to honour the Weaver's Code!",'I respect creators, their intellectual property and AI choices, and agree to the rules and policies.',('First Weaver',)),("I'd like to read the rules first.",'Read the rules and policies before accepting.',('Visitor',)),("This community isn't for me.",'No participation requested.',())])]
             old=current.get('prompts',[]); titles={x[0] for x in specs}
-            retired={"Will you honour the Weaver's Code?",'Your worlds belong to you. Read #must-read for our ownership and privacy policy.','Are you ready to create your worlds?','What brings you to Weaverium?','AI assistance is optional and can be disabled. Would you use it?','AI helped build Weaverium, but humans guide it. Optional AI can be turned off. Your preference?','AI helped build Weaverium, but humans guide it. Optional AI tools can be turned off. Your preference?'}
+            retired={"Do you promise to respect fellow creators, their intellectual property, creative preferences and our community rules and policies, regardless of AI use?","Will you honour the Weaver's Code?",'Your worlds belong to you. Read #must-read for our ownership and privacy policy.','Are you ready to create your worlds?','What brings you to Weaverium?','AI assistance is optional and can be disabled. Would you use it?','AI helped build Weaverium, but humans guide it. Optional AI can be turned off. Your preference?','AI helped build Weaverium, but humans guide it. Optional AI tools can be turned off. Your preference?'}
             allowed_ids={str(r.id)}|{str(x.id) for x in extra.values()}
             for q in old:
                 if q['title'] not in titles and q['title'] not in retired:
@@ -1005,6 +1005,7 @@ class WeaverCodePanel(discord.ui.View):
                     return await reply(i,'First Weaver role requires staff review.')
                 await m.add_roles(first,reason='Accepted Weaver Code')
                 await m.remove_roles(visitor,reason='Accepted Weaver Code')
+                if setting('membership_access_enabled','false')=='true': await enforce_membership(g,await g.fetch_member(m.id))
                 await audit(g,'Weaver Code accepted by '+str(m.id))
                 await reply(i,'Welcome, First Weaver! Your community and beta access are unlocked.')
         except Exception as e: await reply(i,'Acceptance failed: '+str(e)[:500])
@@ -1299,6 +1300,8 @@ async def enforce_membership(g,m):
     reject=role(g,'AI Opt-out'); first=role(g,'First Weaver'); visitor=role(g,'Visitor')
     if not all((reject,first,visitor)): raise RuntimeError('Missing membership roles')
     rejected=reject in m.roles
+    if m.pending and not rejected: return  # Do not obstruct native rules screening.
+    if not rejected and first not in m.roles and visitor not in m.roles and not any(r.name in MEMBERSHIP_NAMES for r in m.roles): return  # Native onboarding may not be complete yet.
     if rejected:
         remove=[r for r in m.roles if r.name in MEMBERSHIP_NAMES]
         if any(r.managed or r>=g.me.top_role for r in remove): raise RuntimeError('Conflicting role is above The Scribe')
@@ -1309,7 +1312,7 @@ async def enforce_membership(g,m):
         if isinstance(c,discord.CategoryChannel): continue
         if not hasattr(c,'set_permissions'): continue
         row=DB.execute('SELECT previous FROM membership_overwrites WHERE guild=? AND member=? AND channel=?',(g.id,m.id,c.id)).fetchone()
-        if full or (limited and c.name in GATEWAY_READONLY):
+        if full:
             if row:
                 prev=json.loads(row[0])
                 current=c.overwrites_for(m)
@@ -1321,8 +1324,9 @@ async def enforce_membership(g,m):
         if not row:
             prev={k:getattr(current,k) for k in ('view_channel','send_messages','send_messages_in_threads','connect')}
             DB.execute('INSERT INTO membership_overwrites VALUES (?,?,?,?)',(g.id,m.id,c.id,json.dumps(prev))); DB.commit()
-        if any(getattr(current,k) is not False for k in ('view_channel','send_messages','send_messages_in_threads','connect')):
-            current.view_channel=False; current.send_messages=False; current.send_messages_in_threads=False; current.connect=False
+        visible=limited and c.name in GATEWAY_READONLY
+        if current.view_channel is not visible or any(getattr(current,k) is not False for k in ('send_messages','send_messages_in_threads','connect')):
+            current.view_channel=visible; current.send_messages=False; current.send_messages_in_threads=False; current.connect=False
             await c.set_permissions(m,overwrite=current,reason='Restricted onboarding membership')
 
 async def membership_update(before,after):
