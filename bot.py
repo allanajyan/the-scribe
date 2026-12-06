@@ -1346,7 +1346,18 @@ async def membership_access(i:discord.Interaction,apply:bool=False):
     await i.response.defer(ephemeral=True,thinking=True)
     try:
         g=i.guild
-        if not client.intents.members or not g.me.guild_permissions.manage_roles: raise RuntimeError('Enable Server Members Intent and Manage Roles.')
+        me=await g.fetch_member(client.user.id)
+        checks={
+            'SCRIBE_MEMBERS_INTENT (running process)': client.intents.members,
+            'Manage Roles (effective guild permission)': me.guild_permissions.manage_roles,
+        }
+        missing=[name for name,ok in checks.items() if not ok]
+        if missing:
+            return await reply(i,'Membership access blocked: '+ '; '.join(missing)+'. Runtime checks: '+ '; '.join(name+'='+str(ok) for name,ok in checks.items())+'. Environment SCRIBE_MEMBERS_INTENT='+repr(os.getenv('SCRIBE_MEMBERS_INTENT','<unset>'))+'. Bot: '+str(client.user.id)+'.')
+        if not me.guild_permissions.manage_channels:
+            return await reply(i,'Membership access blocked: Manage Channels is missing.')
+        hierarchy=[n for n in MEMBERSHIP_NAMES|{'AI Opt-out'} if role(g,n) and (role(g,n).managed or role(g,n)>=me.top_role)]
+        if hierarchy: return await reply(i,'Membership access blocked: roles not manageable: '+', '.join(sorted(hierarchy))+'. Move The Scribe above these roles.')
         if not all(role(g,n) for n in ('First Weaver','Visitor','AI Opt-out')): raise RuntimeError('Apply native onboarding first.')
         if not apply: return await reply(i,'Preview: member-specific channel denies for AI Opt-out and members without First Weaver; Visitors keep the five gateway channels. Staff exempt. Existing members are scanned when enabled. Discord default channel permissions remain unchanged.')
         async with lock:
