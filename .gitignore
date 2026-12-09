@@ -23,3 +23,15 @@ patch_*.py
 bot.py.before-*
 gateway-backup-*.json
 native-onboarding-backup-*.json
+
+# Portable deployment secrets and runtime data
+.env
+.env.*
+!.env.example
+!.env.redeploy.example
+*.sqlite3*
+*.db*
+data/
+*backup*.json
+.venv/
+__pycache__/
