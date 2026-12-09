@@ -6,7 +6,9 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).with_name('.env'))
 GUILD=discord.Object(id=int(os.environ['DISCORD_GUILD_ID']))
 TOKEN=os.environ['DISCORD_BOT_TOKEN']
-DB=sqlite3.connect(Path(__file__).with_name('scribe.sqlite3'))
+DATA_DIR=Path(os.getenv('SCRIBE_DATA_DIR',str(Path(__file__).resolve().parent)))
+DATA_DIR.mkdir(parents=True,exist_ok=True)
+DB=sqlite3.connect(DATA_DIR / 'scribe.sqlite3')
 DB.execute('CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, title TEXT, reporter INTEGER, status TEXT, channel INTEGER, priority TEXT DEFAULT "Normal", assignee INTEGER)')
 DB.execute('CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, count INTEGER)')
 DB.execute('CREATE TABLE IF NOT EXISTS seeded (channel INTEGER PRIMARY KEY)')
@@ -675,7 +677,7 @@ async def gateway_setup(i:discord.Interaction, apply:bool=False, create_lobby:bo
             if not community and not me.guild_permissions.administrator: raise RuntimeError('Enable Community manually in Server Settings, or temporarily grant the bot Administrator. No changes made.')
             updates=gateway_unique(channels,'staff-chat')
             if not community and (not updates or updates.permissions_for(everyone).view_channel): raise RuntimeError('A private #staff-chat is required for Discord community updates.')
-            backup=Path(__file__).with_name('gateway-backup-'+str(g.id)+'-'+str(gateway_time.time_ns())+'.json')
+            backup=DATA_DIR.joinpath('gateway-backup-'+str(g.id)+'-'+str(gateway_time.time_ns())+'.json')
             backup.write_text(json.dumps({'onboarding':current,'features':fresh.features,'verification_level':fresh.verification_level.value,'explicit_content_filter':fresh.explicit_content_filter.value,'rules_channel_id':getattr(fresh.rules_channel,'id',None),'public_updates_channel_id':getattr(fresh.public_updates_channel,'id',None)},indent=2))
             stage='enable Community'
             if not community:
@@ -814,7 +816,7 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
                     raise RuntimeError('Existing question grants an unrelated role; review manually')
             if not apply:
                 return await reply(i,'Preview: four questions; create missing identity roles: '+(', '.join(n for n in names if n not in extra) or 'none')+'. First Weaver granted by rules agreement; no quiz. AI Opt-out uses a restriction marker. Existing roles are not bulk changed by this command. Channel restrictions require /membership_access separately.')
-            backup=Path(__file__).with_name('native-onboarding-backup-'+str(native_time.time_ns())+'.json')
+            backup=DATA_DIR.joinpath('native-onboarding-backup-'+str(native_time.time_ns())+'.json')
             backup.write_text(json.dumps(current,indent=2))
             stage='create trial roles'
             for name in names:
@@ -833,7 +835,7 @@ async def native_weaverium(i:discord.Interaction,apply:bool=False):
                 result.append(dict(id=prev.get('id') or new_id(),type=0,title=title,options=opts,single_select=single,required=True,in_onboarding=True))
             # Retain existing default channels/mode; never create channels or change permissions.
             payload=dict(prompts=result,default_channel_ids=current['default_channel_ids'],mode=current.get('mode',0),enabled=True)
-            backup=Path(__file__).with_name('native-onboarding-backup-'+str(native_time.time_ns())+'.json'); backup.write_text(json.dumps(current,indent=2))
+            backup=DATA_DIR.joinpath('native-onboarding-backup-'+str(native_time.time_ns())+'.json'); backup.write_text(json.dumps(current,indent=2))
             stage='update native questions'
             updated=await client.http.request(route('PUT'),json=payload,reason='Loreweaver approved native-only onboarding')
             if not updated.get('enabled') or not all(any(q['title']==t and q.get('in_onboarding') for q in updated.get('prompts',[])) for t in titles): raise RuntimeError('Discord response did not confirm the expected questions')
