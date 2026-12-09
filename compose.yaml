@@ -1,0 +1,11 @@
+services:
+  scribe:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      SCRIBE_DATA_DIR: /data
+    volumes:
+      - scribe_data:/data
+volumes:
+  scribe_data:
